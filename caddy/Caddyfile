@@ -445,16 +445,18 @@ workflow.{$CADDY_SUBDOMAIN} {
 		method POST
 		path /webhook/antannah/alexa-gemini /webhook-test/antannah/alexa-gemini /webhook/sven/alexa-gemini /webhook-test/sven/alexa-gemini
 	}
+	# Decide on the subject only: without a client certificate the fingerprint is the
+	# hash of an empty value and the serial is "<nil>", so neither is ever empty.
 	@webhooksMtls {
 		path /webhook/* /webhook-test/*
-		expression {tls_client_fingerprint} != "" || {tls_client_serial} != "" || {tls_client_subject} != ""
+		expression {tls_client_subject} != ""
 	}
 	@webhooksAuthelia {
 		path /webhook/* /webhook-test/*
-		expression {tls_client_fingerprint} == "" && {tls_client_serial} == "" && {tls_client_subject} == ""
+		expression {tls_client_subject} == ""
 	}
 	@workflowMtls {
-		expression {tls_client_fingerprint} != "" || {tls_client_serial} != "" || {tls_client_subject} != ""
+		expression {tls_client_subject} != ""
 	}
 	route {
 		handle @workflowAssets {

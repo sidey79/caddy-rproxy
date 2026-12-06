@@ -66,3 +66,13 @@ jobs:
       - name: Run E2E auth endpoint checks
         run: |
           bash scripts/test-auth-endpoints-e2e.sh
+
+  workflow-mtls-e2e:
+    name: runner / workflow-mtls-e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+      - name: Check workflow host with and without client certificate
+        run: |
+          bash scripts/test-workflow-mtls-e2e.sh
