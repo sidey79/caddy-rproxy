@@ -71,8 +71,12 @@ Set `TELEGRAM_WEBHOOK_SECRET` to the same value used by the Scanservjs Telegram 
 - `POST /webhook/scanservjs/telegram/reissue`
 - `POST /webhook-test/scanservjs/telegram/reissue`
 
-All other `workflow.*` paths require a client certificate and are then forwarded to n8n. The exception is
-`/webhook/*` and `/webhook-test/*`, which also accept an Authelia login instead of a certificate.
+All other `workflow.*` paths require a client certificate and are then forwarded to n8n. Exceptions:
+`/webhook/*` and `/webhook-test/*` also accept an Authelia login, and the `/api/me`,
+`/rest/oauth2-credential*` and local `/assets/*` routes described above work without a certificate.
+
+The internal sites `n8n.{$CADDY_SUBDOMAIN3}` and `paperless.{$CADDY_SUBDOMAIN3}` only answer private
+source addresses; requests from public addresses are dropped.
 
 The workflow host also exposes dedicated aliases for the Alexa/Gemini workflow:
 
