@@ -62,6 +62,14 @@
 	not remote_ip 10.2.11.0/24
 }
 
+# All sites share the public listener, so an internal site name alone does not keep
+# anyone out: clients can send any SNI and Host to the public address.
+# Caddy runs handle and route blocks before abort, so sites using this must not add any.
+(private_sources_only) {
+	@publicSource not remote_ip private_ranges
+	abort @publicSource
+}
+
 # use this import if you want to be able to fallback to basic auth
 (mTLS_optional) {
 	tls {
@@ -349,6 +357,7 @@ bitwarden.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
+	import private_sources_only
 	encode gzip
 	import bitwarden_frame_options SAMEORIGIN
 	import bitwarden_upstream
@@ -510,6 +519,7 @@ n8n.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
+	import private_sources_only
 	import n8n_upstream
 }
 
@@ -519,6 +529,7 @@ paperless.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
+	import private_sources_only
 	encode gzip
 	import paperless_upstream
 	import logging_info
