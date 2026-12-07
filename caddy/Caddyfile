@@ -482,7 +482,8 @@ workflow.{$CADDY_SUBDOMAIN} {
 					import n8n_upstream
 				}
 				handle {
-					respond 404
+					import authelia_forward_auth
+					import n8n_upstream
 				}
 			}
 		}
@@ -508,6 +509,11 @@ workflow.{$CADDY_SUBDOMAIN} {
 			import n8n_upstream
 		}
 		handle @workflowMtls {
+			import n8n_upstream
+		}
+		# Without a certificate everything else needs an Authelia login.
+		handle {
+			import authelia_forward_auth
 			import n8n_upstream
 		}
 	}

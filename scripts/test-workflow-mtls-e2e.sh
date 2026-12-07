@@ -104,11 +104,11 @@ check anon POST /webhook-test/anything 401 blocked
 check anon GET /api/me 401 blocked
 check anon GET /webhook/scanservjs/action 200 n8n "Cookie: session=ok"
 
-# Without a certificate, editor, REST API and other n8n paths are not proxied.
-for path in / /rest/workflows /webhook-waiting/1 /form/x /mcp/x/sse; do
-  check anon GET "$path" 200 blocked
+# Without a certificate, editor, REST API and all other n8n paths need Authelia too.
+for path in / /rest/workflows /webhook-waiting/1 /form/x /mcp/x/sse /assets/index-test.js; do
+  check anon GET "$path" 401 blocked
+  check anon GET "$path" 200 n8n "Cookie: session=ok"
 done
-check anon GET /assets/index-test.js 404 blocked
 
 # Explicit exceptions stay reachable without a certificate.
 check anon POST /webhook/scanservjs/telegram/reissue 200 n8n "X-Telegram-Bot-Api-Secret-Token: test-secret"
@@ -117,7 +117,7 @@ check anon POST /webhook/sven/alexa-gemini 200 n8n
 check anon POST /webhook/antannah/alexa-gemini 200 n8n
 check anon GET /webhook/sven/alexa-gemini 401 blocked
 check anon GET /rest/oauth2-credential/callback 200 n8n
-check anon POST /rest/oauth2-credential 200 blocked
+check anon POST /rest/oauth2-credential 401 blocked
 check anon POST /webhook/scanservjs/telegram/reissue 401 blocked "X-Telegram-Bot-Api-Secret-Token: wrong"
 
 # With a certificate everything reaches n8n.
