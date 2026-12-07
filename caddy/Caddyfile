@@ -65,6 +65,7 @@
 
 # All sites share the public listener, so an internal site name alone does not keep
 # anyone out: clients can send any SNI and Host to the public address.
+# Caddy runs handle and route blocks before abort, so sites using this must not add any.
 (home_lan_only) {
 	@outsideHomeLan {
 		import local_ip_ranges
@@ -359,6 +360,7 @@ bitwarden.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
+	import home_lan_only
 	encode gzip
 	import bitwarden_frame_options SAMEORIGIN
 	import bitwarden_upstream

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the real Caddyfile with real TLS and checks how workflow.* treats requests
-# with and without a client certificate, and that the internal n8n and Paperless
-# sites only answer the home LAN. Upstreams are mocked: n8n answers "n8n",
-# Paperless "paperless", Authelia 200 with the test cookie and 401 without.
+# with and without a client certificate, and that the internal n8n, Paperless and
+# Bitwarden sites only answer the home LAN. Upstreams are mocked: n8n answers "n8n",
+# Paperless "paperless", Bitwarden "bitwarden", Authelia 200 with the test cookie and 401 without.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -65,6 +65,9 @@ http://:9091 {
 }
 http://:8000 {
 	respond "paperless" 200
+}
+http://:8889 {
+	respond "bitwarden" 200
 }
 EOF
 
@@ -129,6 +132,10 @@ done
 got="$(curl -sk -o /dev/null -w '%{http_code}' --cert /client/foreign.crt --key /client/foreign.key https://workflow.internal/)"
 if [ "$got" = 000 ]; then echo "OK: foreign certificate rejected"; else echo "FAIL: foreign certificate -> $got"; failed=1; fi
 
+# The public Bitwarden site keeps redirecting /admin.
+got="$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' https://bitwarden.internal/admin)"
+if [ "$got" = "302 https://bitwarden.internal/" ]; then echo "OK: public bitwarden site redirects /admin"; else echo "FAIL: public bitwarden site /admin -> $got"; failed=1; fi
+
 exit "$failed"
 EOF
 # Chooses the source address of requests to the internal sites. The addresses only
@@ -143,9 +150,11 @@ check_source() {
     *:*) ip -6 addr add "$source/128" dev lo; target="[$source]" ;;
     *) ip addr add "$source/32" dev lo ;;
   esac
-  for site in n8n paperless; do
+  # /admin stays usable on the internal Bitwarden site.
+  for page in n8n/webhook/scanservjs/action paperless/ bitwarden/ bitwarden/admin; do
+    site="${page%%/*}" path="/${page#*/}"
     host="$site.three.internal"
-    set -- -sk --interface "$source" --connect-to "$host:443:$target:443" "https://$host/webhook/scanservjs/action"
+    set -- -sk --interface "$source" --connect-to "$host:443:$target:443" "https://$host$path"
     # The TLS handshake must succeed, otherwise a dropped request proves nothing.
     tls="$(curl -v -o /dev/null "$@" 2>&1 | grep -c 'SSL connection using')"
     got="$(curl -w ' %{http_code}' "$@")"
@@ -156,7 +165,7 @@ check_source() {
       result=FAIL
       failed=1
     fi
-    echo "$result: source $source -> $site $want (tls=$tls response=$got)"
+    echo "$result: source $source -> $site$path $want (tls=$tls response=$got)"
   done
 }
 
@@ -178,11 +187,13 @@ docker network create "$NAME" >/dev/null
 docker create --name "$NAME-mock" --network "$NAME" \
   --network-alias authelia --network-alias n8n-n8n-1.network_backend_net \
   --network-alias paperless-ngx-webserver-1.network_backend_net \
+  --network-alias bitwarden.network_backend_net \
   "$CADDY_IMAGE" caddy run --config /mock/Caddyfile --adapter caddyfile >/dev/null
 docker cp "$WORK/mock/." "$NAME-mock:/mock"
 docker start "$NAME-mock" >/dev/null
 
 docker create --name "$NAME-caddy" --network "$NAME" --network-alias workflow.internal \
+  --network-alias bitwarden.internal \
   --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
   -e CADDY_SUBDOMAIN=internal -e CADDY_SUBDOMAIN2=two.internal -e CADDY_SUBDOMAIN3=three.internal \
   -e CADDY_ADMIN_USER=admin -e CADDY_ADMIN_PASSWORD=unused -e TELEGRAM_WEBHOOK_SECRET=test-secret \

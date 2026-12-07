@@ -75,8 +75,10 @@ All other `workflow.*` paths require a client certificate or an Authelia login a
 to n8n. Without a certificate Caddy redirects the browser to Authelia. The `/api/me`,
 `/rest/oauth2-credential*` and local `/assets/*` routes behave as described above.
 
-The internal sites `n8n.{$CADDY_SUBDOMAIN3}` and `paperless.{$CADDY_SUBDOMAIN3}` only answer the home
-LAN as defined in the `(local_ip_ranges)` snippet; all other requests are dropped.
+The internal sites `bitwarden.{$CADDY_SUBDOMAIN3}`, `n8n.{$CADDY_SUBDOMAIN3}` and
+`paperless.{$CADDY_SUBDOMAIN3}` only answer the home LAN as defined in the `(local_ip_ranges)` snippet;
+all other requests are dropped. The Vaultwarden admin panel stays available at `/admin` on the internal
+Bitwarden site, while the public Bitwarden host redirects it.
 
 The workflow host also exposes dedicated aliases for the Alexa/Gemini workflow:
 
