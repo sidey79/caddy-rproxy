@@ -75,8 +75,8 @@ All other `workflow.*` paths require a client certificate and are then forwarded
 `/webhook/*` and `/webhook-test/*` also accept an Authelia login, and the `/api/me`,
 `/rest/oauth2-credential*` and local `/assets/*` routes described above work without a certificate.
 
-The internal sites `n8n.{$CADDY_SUBDOMAIN3}` and `paperless.{$CADDY_SUBDOMAIN3}` only answer private
-source addresses; requests from public addresses are dropped.
+The internal sites `n8n.{$CADDY_SUBDOMAIN3}` and `paperless.{$CADDY_SUBDOMAIN3}` only answer the home
+LAN as defined in the `(local_ip_ranges)` snippet; all other requests are dropped.
 
 The workflow host also exposes dedicated aliases for the Alexa/Gemini workflow:
 
