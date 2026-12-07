@@ -37,8 +37,8 @@ host, all HTTPS sites use HTTP/1.1 or HTTP/2 so the browser keeps presenting the
 certificate on subsequent requests.
 
 The route uses `mTLS_optional`. Without a client certificate, the workflow host serves matching
-files from the local workflow asset store under `/assets/*`; missing assets are not proxied.
-With a client certificate, missing `/assets/*` files are forwarded to n8n so that the n8n editor's versioned JavaScript and CSS assets work correctly. The host also exposes
+files from the local workflow asset store under `/assets/*`; missing assets are only proxied after an
+Authelia login. With a client certificate, missing `/assets/*` files are forwarded to n8n so that the n8n editor's versioned JavaScript and CSS assets work correctly. The host also exposes
 `GET/HEAD /api/me` behind Authelia without
 requiring a client certificate, protects the browser UI for `/webhook/github-pr-dashboard` with
 Authelia, and forwards the `POST` webhook request to n8n. With a client certificate, all remaining
@@ -51,8 +51,8 @@ client certificate is provided, selected certificate metadata is forwarded upstr
 
 The workflow host also forwards `GET/HEAD/OPTIONS /rest/oauth2-credential*` directly to n8n. This
 keeps n8n OAuth2 callback URLs such as `https://workflow.sidey.blausee.eu/rest/oauth2-credential`
-reachable by external OAuth providers without exposing the generic n8n editor or REST API to clients
-without a certificate.
+reachable by external OAuth providers without exposing the generic n8n editor or REST API to
+anonymous clients.
 
 ## Landing Page
 
@@ -71,9 +71,9 @@ Set `TELEGRAM_WEBHOOK_SECRET` to the same value used by the Scanservjs Telegram 
 - `POST /webhook/scanservjs/telegram/reissue`
 - `POST /webhook-test/scanservjs/telegram/reissue`
 
-All other `workflow.*` paths require a client certificate and are then forwarded to n8n. Exceptions:
-`/webhook/*` and `/webhook-test/*` also accept an Authelia login, and the `/api/me`,
-`/rest/oauth2-credential*` and local `/assets/*` routes described above work without a certificate.
+All other `workflow.*` paths require a client certificate or an Authelia login and are then forwarded
+to n8n. Without a certificate Caddy redirects the browser to Authelia. The `/api/me`,
+`/rest/oauth2-credential*` and local `/assets/*` routes behave as described above.
 
 The internal sites `n8n.{$CADDY_SUBDOMAIN3}` and `paperless.{$CADDY_SUBDOMAIN3}` only answer the home
 LAN as defined in the `(local_ip_ranges)` snippet; all other requests are dropped.
