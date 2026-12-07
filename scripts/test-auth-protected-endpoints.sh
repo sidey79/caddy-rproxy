@@ -70,11 +70,11 @@ require_pattern "import authelia_forward_auth" "Missing authelia_forward_auth im
 require_pattern "@webhooksMtls {" "Missing mTLS webhook matcher"
 require_pattern "@webhooksAuthelia {" "Missing non-mTLS webhook matcher"
 
-# Workflow assets must fall back to n8n only when mTLS is present. A broad
+# Workflow assets must fall back to n8n only with mTLS or after Authelia. A broad
 # file_server for /assets/* would shadow the n8n editor's versioned assets.
 asset_route_has "@localWorkflowAsset file {path}" || fail "Missing local workflow asset matcher in asset route"
 asset_route_has "handle @localWorkflowAsset {" || fail "Missing local workflow asset handler in asset route"
 asset_route_has "handle @workflowMtls {" || fail "Missing mTLS workflow asset fallback in asset route"
-asset_route_has "respond 404" || fail "Missing non-mTLS workflow asset fallback response in asset route"
+asset_route_has "import authelia_forward_auth" || fail "Missing Authelia protection for non-mTLS workflow asset fallback"
 
 echo "Auth endpoint policy checks passed: $CADDYFILE"

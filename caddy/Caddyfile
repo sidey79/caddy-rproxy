@@ -58,16 +58,19 @@
 	}
 }
 
+# Matches clients outside the home LAN (IPv4, ULA and link-local IPv6).
 (local_ip_ranges) {
-	not remote_ip 10.2.11.0/24
+	not remote_ip 10.2.11.0/24 fd00:10:2:11::/64 fe80::/10
 }
 
 # All sites share the public listener, so an internal site name alone does not keep
 # anyone out: clients can send any SNI and Host to the public address.
 # Caddy runs handle and route blocks before abort, so sites using this must not add any.
-(private_sources_only) {
-	@publicSource not remote_ip private_ranges
-	abort @publicSource
+(home_lan_only) {
+	@outsideHomeLan {
+		import local_ip_ranges
+	}
+	abort @outsideHomeLan
 }
 
 # use this import if you want to be able to fallback to basic auth
@@ -357,7 +360,7 @@ bitwarden.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
-	import private_sources_only
+	import home_lan_only
 	encode gzip
 	import bitwarden_frame_options SAMEORIGIN
 	import bitwarden_upstream
@@ -481,7 +484,8 @@ workflow.{$CADDY_SUBDOMAIN} {
 					import n8n_upstream
 				}
 				handle {
-					respond 404
+					import authelia_forward_auth
+					import n8n_upstream
 				}
 			}
 		}
@@ -509,6 +513,11 @@ workflow.{$CADDY_SUBDOMAIN} {
 		handle @workflowMtls {
 			import n8n_upstream
 		}
+		# Without a certificate everything else needs an Authelia login.
+		handle {
+			import authelia_forward_auth
+			import n8n_upstream
+		}
 	}
 	import logging_info
 }
@@ -519,7 +528,7 @@ n8n.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
-	import private_sources_only
+	import home_lan_only
 	import n8n_upstream
 }
 
@@ -529,7 +538,7 @@ paperless.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
-	import private_sources_only
+	import home_lan_only
 	encode gzip
 	import paperless_upstream
 	import logging_info

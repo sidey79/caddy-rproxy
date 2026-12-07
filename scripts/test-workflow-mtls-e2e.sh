@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs the real Caddyfile with real TLS and checks how workflow.* treats requests
 # with and without a client certificate, and that the internal n8n, Paperless and
-# Bitwarden sites refuse public source addresses. Upstreams are mocked: n8n answers
-# "n8n", Paperless "paperless", Bitwarden "bitwarden", Authelia 200 with the test cookie and 401 without.
+# Bitwarden sites only answer the home LAN. Upstreams are mocked: n8n answers "n8n",
+# Paperless "paperless", Bitwarden "bitwarden", Authelia 200 with the test cookie and 401 without.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,8 +13,8 @@ NAME="caddy-mtls-e2e-$$"
 WORK="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$NAME-caddy" "$NAME-mock" "$NAME-curl" "$NAME-public-curl" >/dev/null 2>&1 || true
-  docker network rm "$NAME" "$NAME-public" >/dev/null 2>&1 || true
+  docker rm -f "$NAME-source-curl" "$NAME-caddy" "$NAME-mock" "$NAME-curl" >/dev/null 2>&1 || true
+  docker network rm "$NAME" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -107,11 +107,11 @@ check anon POST /webhook-test/anything 401 blocked
 check anon GET /api/me 401 blocked
 check anon GET /webhook/scanservjs/action 200 n8n "Cookie: session=ok"
 
-# Without a certificate, editor, REST API and other n8n paths are not proxied.
-for path in / /rest/workflows /webhook-waiting/1 /form/x /mcp/x/sse; do
-  check anon GET "$path" 200 blocked
+# Without a certificate, editor, REST API and all other n8n paths need Authelia too.
+for path in / /rest/workflows /webhook-waiting/1 /form/x /mcp/x/sse /assets/index-test.js; do
+  check anon GET "$path" 401 blocked
+  check anon GET "$path" 200 n8n "Cookie: session=ok"
 done
-check anon GET /assets/index-test.js 404 blocked
 
 # Explicit exceptions stay reachable without a certificate.
 check anon POST /webhook/scanservjs/telegram/reissue 200 n8n "X-Telegram-Bot-Api-Secret-Token: test-secret"
@@ -120,7 +120,7 @@ check anon POST /webhook/sven/alexa-gemini 200 n8n
 check anon POST /webhook/antannah/alexa-gemini 200 n8n
 check anon GET /webhook/sven/alexa-gemini 401 blocked
 check anon GET /rest/oauth2-credential/callback 200 n8n
-check anon POST /rest/oauth2-credential 200 blocked
+check anon POST /rest/oauth2-credential 401 blocked
 check anon POST /webhook/scanservjs/telegram/reissue 401 blocked "X-Telegram-Bot-Api-Secret-Token: wrong"
 
 # With a certificate everything reaches n8n.
@@ -132,42 +132,57 @@ done
 got="$(curl -sk -o /dev/null -w '%{http_code}' --cert /client/foreign.crt --key /client/foreign.key https://workflow.internal/)"
 if [ "$got" = 000 ]; then echo "OK: foreign certificate rejected"; else echo "FAIL: foreign certificate -> $got"; failed=1; fi
 
-# The internal sites answer private source addresses.
-# /admin stays usable on the internal Bitwarden site.
-for target in n8n/ paperless/ bitwarden/ bitwarden/admin; do
-  site="${target%%/*}" path="/${target#*/}"
-  got="$(curl -sk "https://$site.three.internal$path")"
-  if [ "$got" = "$site" ]; then echo "OK: private source reaches $site$path"; else echo "FAIL: private source -> $site$path: $got"; failed=1; fi
-done
-
 # The public Bitwarden site keeps redirecting /admin.
 got="$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' https://bitwarden.internal/admin)"
 if [ "$got" = "302 https://bitwarden.internal/" ]; then echo "OK: public bitwarden site redirects /admin"; else echo "FAIL: public bitwarden site /admin -> $got"; failed=1; fi
 
 exit "$failed"
 EOF
-# Connects from a public (documentation range) address; Caddy must drop the request.
-cat > "$WORK/client/public.sh" <<'EOF'
+# Chooses the source address of requests to the internal sites. The addresses only
+# exist on the loopback of Caddy's network namespace, so no real network is touched.
+cat > "$WORK/client/sources.sh" <<'EOF'
 failed=0
-for target in n8n/webhook/scanservjs/action paperless/ bitwarden/ bitwarden/admin; do
-  site="${target%%/*}" path="/${target#*/}"
-  host="$site.three.internal"
-  # The TLS handshake must succeed, otherwise a blocked request proves nothing.
-  tls="$(curl -skv -o /dev/null "https://$host$path" 2>&1 | grep -c 'SSL connection using')"
-  got="$(curl -sk -w ' %{http_code}' "https://$host$path")"
-  if [ "$tls" -ge 1 ] && [ "$got" = " 000" ]; then
-    echo "OK: public source is dropped by $site$path"
-  else
-    echo "FAIL: public source -> $site$path: tls=$tls response=$got"
-    failed=1
-  fi
-done
+
+# check_source <allowed|dropped> <source address>
+check_source() {
+  want="$1" source="$2" target="$2"
+  case "$source" in
+    *:*) ip -6 addr add "$source/128" dev lo; target="[$source]" ;;
+    *) ip addr add "$source/32" dev lo ;;
+  esac
+  # /admin stays usable on the internal Bitwarden site.
+  for page in n8n/webhook/scanservjs/action paperless/ bitwarden/ bitwarden/admin; do
+    site="${page%%/*}" path="/${page#*/}"
+    host="$site.three.internal"
+    set -- -sk --interface "$source" --connect-to "$host:443:$target:443" "https://$host$path"
+    # The TLS handshake must succeed, otherwise a dropped request proves nothing.
+    tls="$(curl -v -o /dev/null "$@" 2>&1 | grep -c 'SSL connection using')"
+    got="$(curl -w ' %{http_code}' "$@")"
+    expected=" 000"
+    [ "$want" = allowed ] && expected="$site 200"
+    result=OK
+    if [ "$tls" -lt 1 ] || [ "$got" != "$expected" ]; then
+      result=FAIL
+      failed=1
+    fi
+    echo "$result: source $source -> $site$path $want (tls=$tls response=$got)"
+  done
+}
+
+# Home LAN
+check_source allowed 10.2.11.50
+check_source allowed fd00:10:2:11::50
+# Public, and private ranges that are not the home LAN
+check_source dropped 203.0.113.5
+check_source dropped 2001:db8::5
+check_source dropped 192.168.179.5
+check_source dropped fd00:172:18:19::5
+
 exit "$failed"
 EOF
 chmod -R a+rX "$WORK/client" "$WORK/mock"
 
 docker network create "$NAME" >/dev/null
-docker network create --subnet 203.0.113.0/24 "$NAME-public" >/dev/null
 
 docker create --name "$NAME-mock" --network "$NAME" \
   --network-alias authelia --network-alias n8n-n8n-1.network_backend_net \
@@ -178,15 +193,13 @@ docker cp "$WORK/mock/." "$NAME-mock:/mock"
 docker start "$NAME-mock" >/dev/null
 
 docker create --name "$NAME-caddy" --network "$NAME" --network-alias workflow.internal \
-  --network-alias n8n.three.internal --network-alias paperless.three.internal \
-  --network-alias bitwarden.internal --network-alias bitwarden.three.internal \
+  --network-alias bitwarden.internal \
+  --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
   -e CADDY_SUBDOMAIN=internal -e CADDY_SUBDOMAIN2=two.internal -e CADDY_SUBDOMAIN3=three.internal \
   -e CADDY_ADMIN_USER=admin -e CADDY_ADMIN_PASSWORD=unused -e TELEGRAM_WEBHOOK_SECRET=test-secret \
   "$CADDY_IMAGE" >/dev/null
 docker cp "$CADDYFILE" "$NAME-caddy:/etc/caddy/Caddyfile"
 docker cp "$WORK/ca/." "$NAME-caddy:/etc/ssl/ca"
-docker network connect --alias n8n.three.internal --alias paperless.three.internal \
-  --alias bitwarden.three.internal "$NAME-public" "$NAME-caddy"
 docker start "$NAME-caddy" >/dev/null
 
 docker create --name "$NAME-curl" --network "$NAME" --user 0 --entrypoint sh "$CURL_IMAGE" /client/checks.sh >/dev/null
@@ -195,7 +208,8 @@ if ! docker start -a "$NAME-curl"; then
   docker logs --tail 30 "$NAME-caddy" >&2
   exit 1
 fi
-docker create --name "$NAME-public-curl" --network "$NAME-public" --user 0 --entrypoint sh "$CURL_IMAGE" /client/public.sh >/dev/null
-docker cp "$WORK/client/." "$NAME-public-curl:/client"
-docker start -a "$NAME-public-curl"
+docker create --name "$NAME-source-curl" --network "container:$NAME-caddy" --cap-add NET_ADMIN \
+  --user 0 --entrypoint sh "$CURL_IMAGE" /client/sources.sh >/dev/null
+docker cp "$WORK/client/." "$NAME-source-curl:/client"
+docker start -a "$NAME-source-curl"
 echo "All workflow mTLS and internal site checks passed."
