@@ -58,8 +58,18 @@
 	}
 }
 
+# Matches clients outside the home LAN (IPv4, ULA and link-local IPv6).
 (local_ip_ranges) {
-	not remote_ip 10.2.11.0/24
+	not remote_ip 10.2.11.0/24 fd00:10:2:11::/64 fe80::/10
+}
+
+# All sites share the public listener, so an internal site name alone does not keep
+# anyone out: clients can send any SNI and Host to the public address.
+(home_lan_only) {
+	@outsideHomeLan {
+		import local_ip_ranges
+	}
+	abort @outsideHomeLan
 }
 
 # use this import if you want to be able to fallback to basic auth
@@ -510,6 +520,7 @@ n8n.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
+	import home_lan_only
 	import n8n_upstream
 }
 
@@ -519,6 +530,7 @@ paperless.{$CADDY_SUBDOMAIN3} {
 			ca blausee_ca
 		}
 	}
+	import home_lan_only
 	encode gzip
 	import paperless_upstream
 	import logging_info

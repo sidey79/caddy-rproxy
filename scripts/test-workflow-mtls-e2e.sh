@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the real Caddyfile with real TLS and checks how workflow.* treats requests
-# with and without a client certificate. n8n and Authelia are mocked: n8n answers
-# "n8n", Authelia answers 401.
+# with and without a client certificate, and that the internal n8n and Paperless
+# sites only answer the home LAN. Upstreams are mocked: n8n answers "n8n",
+# Paperless "paperless", Authelia 200 with the test cookie and 401 without.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,7 +13,7 @@ NAME="caddy-mtls-e2e-$$"
 WORK="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$NAME-caddy" "$NAME-mock" "$NAME-curl" >/dev/null 2>&1 || true
+  docker rm -f "$NAME-source-curl" "$NAME-caddy" "$NAME-mock" "$NAME-curl" >/dev/null 2>&1 || true
   docker network rm "$NAME" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -39,6 +40,8 @@ new_key_and_csr n8n "/CN=n8n"
 sign n8n root "subjectAltName=DNS:n8n"
 new_key_and_csr client "/CN=test-client"
 sign client root "extendedKeyUsage=clientAuth"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=foreign-client" \
+  -addext "extendedKeyUsage=clientAuth" -keyout "$WORK/client/foreign.key" -out "$WORK/client/foreign.crt" 2>/dev/null
 
 cp "$WORK/root.crt" "$WORK/ca/certs/blausee_ca.crt"
 cp "$WORK/intermediate.crt" "$WORK/ca/certs/caddy-intermediate.crt"
@@ -56,7 +59,12 @@ https://:5678 {
 	respond "n8n" 200
 }
 http://:9091 {
+	@loggedIn header Cookie session=ok
+	respond @loggedIn 200
 	respond 401
+}
+http://:8000 {
+	respond "paperless" 200
 }
 EOF
 
@@ -94,6 +102,7 @@ done
 check anon POST /webhook/scanservjs/complete 401 blocked
 check anon POST /webhook-test/anything 401 blocked
 check anon GET /api/me 401 blocked
+check anon GET /webhook/scanservjs/action 200 n8n "Cookie: session=ok"
 
 # Without a certificate, editor, REST API and other n8n paths are not proxied.
 for path in / /rest/workflows /webhook-waiting/1 /form/x /mcp/x/sse; do
@@ -108,11 +117,57 @@ check anon POST /webhook/sven/alexa-gemini 200 n8n
 check anon POST /webhook/antannah/alexa-gemini 200 n8n
 check anon GET /webhook/sven/alexa-gemini 401 blocked
 check anon GET /rest/oauth2-credential/callback 200 n8n
+check anon POST /rest/oauth2-credential 200 blocked
+check anon POST /webhook/scanservjs/telegram/reissue 401 blocked "X-Telegram-Bot-Api-Secret-Token: wrong"
 
 # With a certificate everything reaches n8n.
 for path in "/webhook/scanservjs/action?token=x" /webhook-test/anything / /rest/workflows /assets/index-test.js /webhook-waiting/1; do
   check cert GET "$path" 200 n8n
 done
+
+# A certificate from another CA is rejected during the handshake.
+got="$(curl -sk -o /dev/null -w '%{http_code}' --cert /client/foreign.crt --key /client/foreign.key https://workflow.internal/)"
+if [ "$got" = 000 ]; then echo "OK: foreign certificate rejected"; else echo "FAIL: foreign certificate -> $got"; failed=1; fi
+
+exit "$failed"
+EOF
+# Chooses the source address of requests to the internal sites. The addresses only
+# exist on the loopback of Caddy's network namespace, so no real network is touched.
+cat > "$WORK/client/sources.sh" <<'EOF'
+failed=0
+
+# check_source <allowed|dropped> <source address>
+check_source() {
+  want="$1" source="$2" target="$2"
+  case "$source" in
+    *:*) ip -6 addr add "$source/128" dev lo; target="[$source]" ;;
+    *) ip addr add "$source/32" dev lo ;;
+  esac
+  for site in n8n paperless; do
+    host="$site.three.internal"
+    set -- -sk --interface "$source" --connect-to "$host:443:$target:443" "https://$host/webhook/scanservjs/action"
+    # The TLS handshake must succeed, otherwise a dropped request proves nothing.
+    tls="$(curl -v -o /dev/null "$@" 2>&1 | grep -c 'SSL connection using')"
+    got="$(curl -w ' %{http_code}' "$@")"
+    expected=" 000"
+    [ "$want" = allowed ] && expected="$site 200"
+    result=OK
+    if [ "$tls" -lt 1 ] || [ "$got" != "$expected" ]; then
+      result=FAIL
+      failed=1
+    fi
+    echo "$result: source $source -> $site $want (tls=$tls response=$got)"
+  done
+}
+
+# Home LAN
+check_source allowed 10.2.11.50
+check_source allowed fd00:10:2:11::50
+# Public, and private ranges that are not the home LAN
+check_source dropped 203.0.113.5
+check_source dropped 2001:db8::5
+check_source dropped 192.168.179.5
+check_source dropped fd00:172:18:19::5
 
 exit "$failed"
 EOF
@@ -122,11 +177,13 @@ docker network create "$NAME" >/dev/null
 
 docker create --name "$NAME-mock" --network "$NAME" \
   --network-alias authelia --network-alias n8n-n8n-1.network_backend_net \
+  --network-alias paperless-ngx-webserver-1.network_backend_net \
   "$CADDY_IMAGE" caddy run --config /mock/Caddyfile --adapter caddyfile >/dev/null
 docker cp "$WORK/mock/." "$NAME-mock:/mock"
 docker start "$NAME-mock" >/dev/null
 
 docker create --name "$NAME-caddy" --network "$NAME" --network-alias workflow.internal \
+  --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
   -e CADDY_SUBDOMAIN=internal -e CADDY_SUBDOMAIN2=two.internal -e CADDY_SUBDOMAIN3=three.internal \
   -e CADDY_ADMIN_USER=admin -e CADDY_ADMIN_PASSWORD=unused -e TELEGRAM_WEBHOOK_SECRET=test-secret \
   "$CADDY_IMAGE" >/dev/null
@@ -140,4 +197,8 @@ if ! docker start -a "$NAME-curl"; then
   docker logs --tail 30 "$NAME-caddy" >&2
   exit 1
 fi
-echo "All workflow mTLS checks passed."
+docker create --name "$NAME-source-curl" --network "container:$NAME-caddy" --cap-add NET_ADMIN \
+  --user 0 --entrypoint sh "$CURL_IMAGE" /client/sources.sh >/dev/null
+docker cp "$WORK/client/." "$NAME-source-curl:/client"
+docker start -a "$NAME-source-curl"
+echo "All workflow mTLS and internal site checks passed."
