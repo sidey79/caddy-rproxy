@@ -19,7 +19,7 @@ services:
     environment:
       TELEGRAM_WEBHOOK_SECRET: test-telegram-secret
     ports:
-      - "127.0.0.1:18080:80"
+      - '127.0.0.1:18080:80'
 
   n8n-mock:
     image: python:3.12-alpine
