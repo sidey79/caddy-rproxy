@@ -77,4 +77,9 @@ asset_route_has "handle @localWorkflowAsset {" || fail "Missing local workflow a
 asset_route_has "handle @workflowMtls {" || fail "Missing mTLS workflow asset fallback in asset route"
 asset_route_has "import authelia_forward_auth" || fail "Missing Authelia protection for non-mTLS workflow asset fallback"
 
+# dms.* (Paperless) must be protected by Authelia.
+awk '/^dms\.\{\$CADDY_SUBDOMAIN\} \{/{in_dms=1} in_dms {print} in_dms && /^\}/{exit}' "$CADDYFILE" \
+  | grep -Eq 'import authelia_forward_auth(_app)?( |$)' \
+  || fail "dms block must import authelia_forward_auth(_app)"
+
 echo "Auth endpoint policy checks passed: $CADDYFILE"

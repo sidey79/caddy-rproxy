@@ -13,6 +13,7 @@ services:
     depends_on:
       - authelia
       - n8n-mock
+      - paperless-mock
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     environment:
@@ -25,4 +26,11 @@ services:
     volumes:
       - ./mock_n8n.py:/app/mock_n8n.py:ro
     command: ["python3", "/app/mock_n8n.py"]
+    working_dir: /app
+
+  paperless-mock:
+    image: python:3.12-alpine
+    volumes:
+      - ./mock_paperless.py:/app/mock_paperless.py:ro
+    command: ["python3", "/app/mock_paperless.py"]
     working_dir: /app

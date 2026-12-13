@@ -10,6 +10,16 @@
   }
 }
 
+# Mirrors authelia_forward_auth_app in caddy/Caddyfile (used by dms.*).
+(authelia_forward_auth_app) {
+  forward_auth authelia:9091 {
+    uri /api/authz/forward-auth
+    header_up Authorization {http.request.header.X-Proxy-Auth}
+    copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+  }
+  request_header -X-Proxy-Auth
+}
+
 (n8n_upstream) {
   reverse_proxy http://n8n-mock:5678
 }
@@ -113,4 +123,9 @@ http://workflow.test {
       respond "workflow fallback" 404
     }
   }
+}
+
+http://dms.test {
+  import authelia_forward_auth_app
+  reverse_proxy http://paperless-mock:8000
 }

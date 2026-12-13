@@ -15,7 +15,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(b"not found")
             return
 
-        allowed = self.headers.get("X-Test-Auth", "") == "allow"
+        # X-Test-Auth simulates a valid session cookie; "Basic good" simulates the
+        # HeaderAuthorization strategy (credentials of the app's service account).
+        allowed = (
+            self.headers.get("X-Test-Auth", "") == "allow"
+            or self.headers.get("Authorization", "") == "Basic good"
+        )
         if not allowed:
             self.send_response(401)
             self.send_header("Content-Type", "text/plain")
