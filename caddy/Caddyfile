@@ -88,6 +88,7 @@
 	forward_auth authelia:9091 {
 		uri /api/authz/forward-auth?
 		header_up X-Forwarded-Uri {path}
+		{args[:]}
 		copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
 	}
 }
@@ -286,7 +287,10 @@ fhem.{$CADDY_SUBDOMAIN} {
 
 dms.{$CADDY_SUBDOMAIN} {
 	encode gzip
-	import authelia_forward_auth
+	# The app sends its Authelia credentials in X-Proxy-Auth, because Authorization
+	# carries the Paperless token. Map it to Authorization for the Authelia check only.
+	import authelia_forward_auth header_up Authorization {http.request.header.X-Proxy-Auth}
+	request_header -X-Proxy-Auth
 	import paperless_upstream
 	import logging_info
 }

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="$ROOT_DIR/tests/e2e/docker-compose.e2e.yml"
-BASE_URL="http://127.0.0.1:18080"
+BASE_URL="${E2E_BASE_URL:-http://127.0.0.1:18080}"
 
 cleanup() {
   docker compose -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -97,5 +97,30 @@ assert_eq "$(req_code POST workflow.test /webhook/protected auth)" "200" "workfl
 # Explicit Telegram exception (no auth but header secret)
 assert_eq "$(req_code POST workflow.test /webhook/scanservjs/telegram/reissue none "X-Telegram-Bot-Api-Secret-Token: test-telegram-secret")" "200" "telegram exception works without auth when secret header matches"
 assert_eq "$(req_code POST workflow.test /webhook/scanservjs/telegram/reissue none)" "401" "telegram path without secret remains protected"
+
+# dms.* (Paperless) must never be reachable without Authelia. The app sends its
+# Authelia credentials in X-Proxy-Auth and the Paperless token in Authorization.
+dms_code() {
+  curl -sS -o /dev/null -w "%{http_code}" -H "Host: dms.test" "$@" "$BASE_URL/api/documents/"
+}
+
+dms_seen() {
+  local name="$1"
+  shift
+  curl -sS -D - -o /dev/null -H "Host: dms.test" "$@" "$BASE_URL/api/documents/" \
+    | tr -d '\r' | awk -v h="$name" 'BEGIN{IGNORECASE=1} $0 ~ "^"h": " {sub(/^[^:]*: /, ""); print; exit}'
+}
+
+wait_for_code GET dms.test /api/documents/ auth 200
+assert_eq "$(dms_code)" "401" "dms without credentials requires auth"
+assert_eq "$(dms_code -H 'Authorization: Token abc')" "401" "dms with only the Paperless token requires auth"
+assert_eq "$(dms_code -H 'X-Test-Auth: allow')" "200" "dms works with session auth"
+assert_eq "$(dms_code -H 'Authorization: Token abc' -H 'X-Proxy-Auth: Basic good')" "200" "dms works with X-Proxy-Auth and Paperless token"
+assert_eq "$(dms_code -H 'Authorization: Token abc' -H 'X-Proxy-Auth: Basic bad')" "401" "dms rejects wrong X-Proxy-Auth"
+assert_eq "$(dms_code -H 'Authorization: Basic good')" "401" "dms ignores a client-sent Authorization: Basic without X-Proxy-Auth"
+assert_eq "$(dms_seen X-Seen-Authorization -H 'Authorization: Token abc' -H 'X-Proxy-Auth: Basic good')" "Token abc" "dms upstream receives the Paperless token unchanged"
+assert_eq "$(dms_seen X-Seen-Proxy-Auth -H 'Authorization: Token abc' -H 'X-Proxy-Auth: Basic good')" "-" "dms upstream does not receive X-Proxy-Auth"
+assert_eq "$(dms_seen X-Seen-Remote-User -H 'Authorization: Token abc' -H 'X-Proxy-Auth: Basic good')" "test-user" "dms upstream receives Remote-User from Authelia"
+assert_eq "$(dms_seen X-Seen-Remote-User -H 'X-Test-Auth: allow' -H 'Remote-User: attacker')" "test-user" "dms client-sent Remote-User is overwritten by Authelia"
 
 echo "All E2E auth endpoint checks passed."

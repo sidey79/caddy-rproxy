@@ -6,6 +6,7 @@
 (authelia_forward_auth) {
   forward_auth authelia:9091 {
     uri /api/authz/forward-auth
+    {args[:]}
     copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
   }
 }
@@ -113,4 +114,10 @@ http://workflow.test {
       respond "workflow fallback" 404
     }
   }
+}
+
+http://dms.test {
+  import authelia_forward_auth header_up Authorization {http.request.header.X-Proxy-Auth}
+  request_header -X-Proxy-Auth
+  reverse_proxy http://paperless-mock:8000
 }
