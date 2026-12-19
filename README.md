@@ -80,6 +80,19 @@ The internal sites `bitwarden.{$CADDY_SUBDOMAIN3}`, `n8n.{$CADDY_SUBDOMAIN3}` an
 all other requests are dropped. The Vaultwarden admin panel stays available at `/admin` on the internal
 Bitwarden site, while the public Bitwarden host redirects it.
 
+### Internal names over WireGuard (`home.arpa`)
+
+mDNS names (`*.local`) do not reach WireGuard clients. The internal sites therefore get their
+name from `CADDY_SUBDOMAIN3`; set it to `home.arpa` (no Caddyfile change needed) and publish the
+records `bitwarden|n8n|paperless.home.arpa -> 10.2.11.19` through the DNS service in
+`docker-network` (records are managed by Ansible, role `dns_records`). Caddy issues the
+certificates for the new names from its internal CA on the next start.
+
+The `(local_ip_ranges)` snippet decides who may use the internal sites. Fritzbox WireGuard
+clients normally receive an address from the home network (`10.2.11.0/24`) and are covered
+already. Check the `Address` line of the client config: if it is outside `10.2.11.0/24`, add that
+subnet to `(local_ip_ranges)`, otherwise Caddy drops the VPN clients' requests.
+
 The workflow host also exposes dedicated aliases for the Alexa/Gemini workflow:
 
 - `/webhook/antannah/alexa-gemini`
